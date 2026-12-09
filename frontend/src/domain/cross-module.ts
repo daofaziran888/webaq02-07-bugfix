@@ -18,6 +18,7 @@
 
 import { listRows, allRows, saveRows } from '@/data/local-store'
 import type { EntryRow } from '@/data/types'
+import { assessPrecision } from './precision'
 
 /* ------------------------------------------------------------------ */
 /* 类型定义                                                           */
@@ -270,15 +271,22 @@ export function flowGnssControlAssist(): CrossModuleOutput[] {
     )
     if (matchedControl) {
       const satCount = Number(gnss['卫星数量'])
-      const precision = satCount >= 12 ? '高精度(≤2cm)' : satCount >= 8 ? '中精度(≤5cm)' : '低精度(>5cm)'
+      // 修正口径：精度等级以实测定位精度（米）对照 2cm 要求判定，卫星数仅作参考。
+      const assessment = assessPrecision(gnss['定位精度'])
+      const measured = assessment.meters !== null ? `${assessment.meters.toFixed(3)}m` : String(gnss['定位精度'])
+      const verdict = assessment.passes2cm
+        ? (assessment.fineEligible ? `精测级(实测${measured}≤0.016m)` : `合格(实测${measured}≤0.020m)`)
+        : `不合格(实测${measured}>0.020m)`
+      // 实测超限但已受理确认的辅助记录挂起待核，绝不能显示成高精度或被转换引用。
+      const status: CrossModuleOutput['status'] = assessment.passes2cm ? 'linked' : 'pending'
       outputs.push({
         sourceModule: 'gnss',
         sourceId: Number(gnss.id),
-        sourceField: '卫星数量',
+        sourceField: '定位精度',
         targetModule: 'control',
         targetId: Number(matchedControl.id),
-        summary: `GNSS ${gnss['点号']} 卫星${satCount}颗，${precision}，辅助控制点 ${matchedControl['点号']} 坐标解算`,
-        status: 'linked',
+        summary: `GNSS ${gnss['点号']} 卫星${Number.isNaN(satCount) ? '—' : satCount}颗（参考），实测精度 ${measured}，受理状态「${gnss.status}」，${verdict}，辅助控制点 ${matchedControl['点号']} 坐标解算`,
+        status,
       })
     } else {
       outputs.push({
@@ -287,12 +295,16 @@ export function flowGnssControlAssist(): CrossModuleOutput[] {
         sourceField: '点号',
         targetModule: 'control',
         targetId: 0,
-        summary: `GNSS ${gnss['点号']} 未匹配到对应控制点`,
+        summary: `GNSS ${gnss['点号']} 未匹配到对应控制点（实测精度 ${String(gnss['定位精度'])}，状态「${gnss.status}」）`,
         status: 'unlinked',
       })
     }
   }
-  return outputs
+  // 重点核对项（实测超限/待核）排在前面，保证展开面板首屏就能看到 H7 0.080 之类的失败凭据。
+  return outputs.sort((a, b) => {
+    const rank = (o: CrossModuleOutput) => (o.status === 'pending' ? 0 : o.status === 'unlinked' ? 1 : 2)
+    return rank(a) - rank(b) || a.sourceId - b.sourceId
+  })
 }
 
 /* ------------------------------------------------------------------ */
@@ -483,7 +495,7 @@ export const ALL_FLOWS: CrossModuleFlow[] = [
     name: 'GNSS→控制点辅助',
     consumer: 'control',
     writer: 'gnss',
-    description: 'GNSS定位卫星数量决定精度等级，辅助控制点坐标解算',
+    description: '以 GNSS 实测定位精度（米）对照 2cm 要求判定合格性，卫星数量仅作参考，合格观测形成精度校验凭据辅助控制点坐标解算',
     outputs: [],
   },
   {

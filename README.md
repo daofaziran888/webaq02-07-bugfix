@@ -12,11 +12,17 @@
 ```text
 .
 ├── frontend/                 Vue 3 + Vite + TypeScript 前端（唯一运行单元）
-│   ├── src/views/WorkbenchView.vue|tsx  全部模块共享工作台
+│   ├── src/views/WorkbenchView.vue  全部模块共享工作台（重分析/办理面板按需拆包）
+│   ├── src/components/       控制点辅助核对、坐标转换办理、外业交接领取等懒加载面板
 │   ├── src/domain/           每个模块独立数据计算与状态逻辑
-│   ├── src/api/local-service.ts   本地数据服务：列表、筛选、动作流转、导出
+│   │   ├── precision.ts      精度统一口径（实测米值对照 2cm/1.6cm 门槛，唯一判定标准）
+│   │   ├── control-assist.ts 控制点 GNSS 精度校验凭据档案（多轮复测独立留痕）
+│   │   ├── delivery.ts       观测轮次采用快照台账 + 精测/粗测领取分流
+│   │   └── <模块>.ts         各业务模块逻辑
+│   ├── src/api/local-service.ts   本地数据服务：列表、筛选、动作流转、导出（领域模块懒加载）
 │   ├── src/data/             模块元数据 / 示例数据 / localStorage 持久化
-│   └── vite.config.ts        dev server 配置（open: false，无 /api 代理）
+│   ├── src/router.ts         轻量 History 路由（/ 概览 + /:moduleKey 工作台）
+│   └── vite.config.ts       dev server 配置（open: false，无 /api 代理）
 ├── .gitignore
 └── docker-compose.yml
 ```
@@ -70,3 +76,18 @@ npm run build
 - 状态流转由 `local-service.ts` 统一落盘，模块级字段校验和动作规则在
   `frontend/src/domain/<模块>.ts`，共享页面不写业务判断。
 - 想回到初始数据：清掉浏览器里 `survey-field-desk:entries` 这一项，或调用 `resetModule(模块)`。
+
+## 控制点精度判定与转换交付口径
+
+- 精度以卫星定位记录的**实测定位精度（米）**为准，不再按卫星颗数分档：
+  `≤ 0.020 m（2 cm）` 才满足控制点辅助核对与坐标转换的引用要求；
+  `≤ 0.016 m` 可进入精测放样，`(0.016, 0.020] m` 派粗测，`> 0.020 m`（如 H7 的 0.080 m）
+  判不合格、硬拦截，不得进入可交付坐标。
+- 同一控制点的多次复测（如 H7 的 0.015 / 0.018 m）各自形成独立精度校验凭据；
+  坐标转换办理时必须显式选定本次真正采用的已确认观测轮次。
+- 采用结果写入只增的 `transform_adoption` 快照（观测编号、轮次、实测精度、点号、
+  实际坐标、用途），后续新精度/复测不会替换旧成果；`handover_claim` 按快照生成
+  粗测（可开始）与精测（≤0.016 m 时领取保持「待核」，否则不予派工）领取记录。
+- 控制点页的「控制点辅助核对」、坐标转换页的「观测轮次选定与成果回查」、
+  外业交接页的「按转换结果办理领取」均为展开/进入时才加载的懒拆包面板，
+  保证 750 条定位记录场景下控制点首屏脚本传输量低于预算。

@@ -92,7 +92,8 @@
         <span class="toggle-indicator">{{ showCrossModule ? '收起' : '展开' }}</span>
       </summary>
       <div v-if="showCrossModule" class="cross-module-body">
-        <div v-if="relevantFlows.length === 0" class="empty-state">
+        <p v-if="crossLoading" class="empty-state" data-testid="cross-module-loading">跨模块分析脚本加载中…</p>
+        <div v-if="relevantFlows.length === 0 && !crossLoading" class="empty-state">
           当前模块暂无跨模块数据流关联
         </div>
         <div v-for="flow in relevantFlows" :key="flow.id" class="flow-card">
@@ -121,6 +122,26 @@
       </div>
     </details>
 
+    <details
+      v-if="meta.key === 'control'"
+      class="cross-module-panel assist-check-panel"
+      data-testid="control-assist-details"
+      :open="assistOpen"
+    >
+      <summary
+        class="cross-module-toggle"
+        data-testid="control-assist-toggle"
+        @click.prevent="toggleAssist"
+      >
+        控制点辅助核对（实测精度判定与精度校验凭据）
+        <span class="toggle-indicator">{{ assistOpen ? '收起' : '展开' }}</span>
+      </summary>
+      <ControlAssistPanel v-if="assistOpen" />
+    </details>
+
+    <TransformDeliveryPanel v-if="meta.key === 'transform'" @changed="reload" />
+    <HandoverClaimPanel v-if="meta.key === 'handover'" />
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
@@ -129,7 +150,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 
 import {
   createEntry,
@@ -139,8 +160,12 @@ import {
   runAction as applyAction,
 } from '@/api/local-service'
 import type { EntryRow } from '@/data/types'
-import { executeAllFlows } from '@/domain/cross-module'
 import type { CrossModuleFlow } from '@/domain/cross-module'
+
+// 重分析/办理面板全部按需拆包：控制点首屏（辅助核对未展开）不下载这些组件及其领域逻辑。
+const ControlAssistPanel = defineAsyncComponent(() => import('@/components/ControlAssistPanel.vue'))
+const TransformDeliveryPanel = defineAsyncComponent(() => import('@/components/TransformDeliveryPanel.vue'))
+const HandoverClaimPanel = defineAsyncComponent(() => import('@/components/HandoverClaimPanel.vue'))
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -153,6 +178,8 @@ const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
 const showCrossModule = ref(false)
+// 控制点「辅助核对」默认收起：首屏脚本传输量只含工作台主包。
+const assistOpen = ref(false)
 
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
@@ -169,11 +196,18 @@ const statusSummary = computed(() =>
   })),
 )
 
-// ----- 跨模块数据流面板 -----
+// ----- 跨模块数据流面板（展开时才动态加载 cross-module 分析逻辑） -----
 const allFlows = ref<CrossModuleFlow[]>([])
+const crossLoading = ref(false)
 
-function refreshCrossModule() {
-  allFlows.value = executeAllFlows()
+async function refreshCrossModule() {
+  crossLoading.value = true
+  try {
+    const { executeAllFlows } = await import('@/domain/cross-module')
+    allFlows.value = executeAllFlows()
+  } finally {
+    crossLoading.value = false
+  }
 }
 
 const relevantFlows = computed(() => {
@@ -192,8 +226,12 @@ const relevantFlows = computed(() => {
 function toggleCrossModule() {
   showCrossModule.value = !showCrossModule.value
   if (showCrossModule.value && allFlows.value.length === 0) {
-    refreshCrossModule()
+    void refreshCrossModule()
   }
+}
+
+function toggleAssist() {
+  assistOpen.value = !assistOpen.value
 }
 // ---------------------------
 
